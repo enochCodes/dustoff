@@ -1,6 +1,6 @@
 # dustoff
 
-**Deep storage cleaner for macOS with a terminal UI.**
+**Deep storage cleaner for macOS and Linux with a terminal UI.**
 
 Most disk cleaners for developers stop at `node_modules` and `target`. Those are
 rarely where the space went. On a working Mac the real weight sits in places you
@@ -238,9 +238,10 @@ is probably too broad.
 macOS reports purgeable space lazily. After a large clean, About This Mac can
 lag the real number by several minutes; `df -h /` is immediate.
 
-Linux mostly works — the XDG cache paths resolve and the safety layer is
-platform-independent — but the catalog is written for macOS and the `~/Library`
-entries simply find nothing elsewhere.
+Linux is supported: the XDG cache and config paths are in the catalog, the
+macOS-only advisories are compiled out, and the safety layer is
+platform-independent. External volumes mounted under `/media`, `/mnt` or
+`/run/media` are not scanned yet.
 
 ## License
 

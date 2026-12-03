@@ -279,7 +279,7 @@ pub fn catalog() -> Vec<Rule> {
     use Finder::*;
     use Risk::*;
 
-    vec![
+    let mut rules = vec![
         // ───────────────────────────── AI agents & copilots ─────────────────
         r(
             Agents,
@@ -1706,18 +1706,42 @@ pub fn catalog() -> Vec<Rule> {
         ),
         // ───────────────────────────── Needs Terminal ───────────────────────
         advise(
-            "Time Machine local snapshots",
-            "sudo tmutil thinlocalsnapshots / 999999999999 4",
-            "macOS keeps hourly local backups on the internal SSD. They are the single \
-             largest hidden consumer on most Macs and appear only as 'System Data'. \
-             Check first with: tmutil listlocalsnapshots /",
-        ),
-        advise(
             "Docker / OrbStack disk image",
             "docker system prune -a",
             "Covered in detail by the Docker & containers category, which asks the \
              daemon what is reclaimable. This is the blunt equivalent. Add --volumes \
              only if you are certain no volume holds data you want.",
+        ),
+        advise(
+            "Go caches, the supported way",
+            "go clean -cache -modcache -fuzzcache",
+            "Equivalent to the Go entries above, run through the toolchain so it \
+             rebuilds its bookkeeping correctly.",
+        ),
+    ];
+
+    // The catalog is one list; entries for another OS simply find nothing and
+    // are skipped by `scan::resolve`. Advisories are the exception — they have
+    // no path to fail on — so the platform-specific ones are compiled in only
+    // where they make sense.
+    #[cfg(target_os = "macos")]
+    rules.extend(macos_advisories());
+    #[cfg(target_os = "linux")]
+    rules.extend(linux_rules());
+
+    rules
+}
+
+/// Needs-Terminal entries that only make sense on macOS.
+#[cfg(target_os = "macos")]
+fn macos_advisories() -> Vec<Rule> {
+    vec![
+        advise(
+            "Time Machine local snapshots",
+            "sudo tmutil thinlocalsnapshots / 999999999999 4",
+            "macOS keeps hourly local backups on the internal SSD. They are the single \
+             largest hidden consumer on most Macs and appear only as 'System Data'. \
+             Check first with: tmutil listlocalsnapshots /",
         ),
         advise(
             "Unavailable iOS simulators",
@@ -1736,12 +1760,6 @@ pub fn catalog() -> Vec<Rule> {
             "Old formula versions and every downloaded bottle.",
         ),
         advise(
-            "Go caches, the supported way",
-            "go clean -cache -modcache -fuzzcache",
-            "Equivalent to the Go entries above, run through the toolchain so it \
-             rebuilds its bookkeeping correctly.",
-        ),
-        advise(
             "Unified system log store",
             "sudo log erase --all",
             "The system-wide log database. Frequently 2–5 GB.",
@@ -1753,4 +1771,461 @@ pub fn catalog() -> Vec<Rule> {
              these are not regenerated.",
         ),
     ]
+}
+
+/// Linux equivalents of the macOS entries above. Most tools follow the XDG
+/// layout, so caches live under `~/.cache` and profiles under `~/.config`.
+/// Paths this machine does not have are skipped by `scan::resolve`.
+#[cfg(target_os = "linux")]
+fn linux_rules() -> Vec<Rule> {
+    use Act::*;
+    use Cat::*;
+    use Finder::*;
+    use Risk::*;
+
+    // Pick the package manager the host actually has, so the command we offer
+    // is never a command for some other distribution.
+    let (pkg_hint, pkg_detail) = if std::path::Path::new("/etc/apt").is_dir() {
+        (
+            "sudo apt-get clean",
+            "Downloaded .deb packages in /var/cache/apt. Re-downloadable, never \
+             needed for an installed program.",
+        )
+    } else if std::path::Path::new("/etc/dnf").is_dir() {
+        (
+            "sudo dnf clean all",
+            "Downloaded RPM packages and cached metadata. Re-downloadable, never \
+             needed for an installed program.",
+        )
+    } else if std::path::Path::new("/etc/pacman.conf").is_file() {
+        (
+            "sudo pacman -Sc",
+            "Cached packages in /var/cache/pacman/pkg. Keep them if you may need \
+             to downgrade; they are re-downloadable otherwise.",
+        )
+    } else {
+        (
+            "sudo apt-get clean",
+            "Downloaded packages kept by the distribution's package manager.",
+        )
+    };
+
+    vec![
+        // ───────────────────────────── AI agents & copilots ─────────────────
+        r(
+            Agents,
+            "OpenCode · cache",
+            Safe,
+            Dir,
+            At("~/.cache/opencode"),
+            "Language-server and session cache. Regenerates on next launch.",
+        ),
+        r(
+            Agents,
+            "OpenCode Desktop · updater downloads",
+            Safe,
+            Dir,
+            At("~/.cache/@opencodedesktop-updater"),
+            "Installers and delta updates kept after an update.",
+        ),
+        r(
+            Agents,
+            "OpenCode Desktop · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/ai.opencode.desktop",
+                pat: "*Cache*",
+            },
+            "Cache, Code Cache and GPU caches.",
+        ),
+        // ───────────────────────────── Build & package caches ───────────────
+        r(
+            Dev,
+            "Go build cache",
+            Safe,
+            Dir,
+            At("~/.cache/go-build"),
+            "Compiled package objects. Uncapped and never evicted.",
+        ),
+        r(
+            Dev,
+            "Go · gopls cache",
+            Safe,
+            Dir,
+            At("~/.cache/gopls"),
+            "Language-server indexes and parse caches.",
+        ),
+        r(
+            Dev,
+            "Go · goimports cache",
+            Safe,
+            Dir,
+            At("~/.cache/goimports"),
+            "Import-resolution cache.",
+        ),
+        r(
+            Dev,
+            "Go · golangci-lint cache",
+            Safe,
+            Dir,
+            At("~/.cache/golangci-lint"),
+            "Linter result cache.",
+        ),
+        r(
+            Dev,
+            "Go · staticcheck cache",
+            Safe,
+            Dir,
+            At("~/.cache/staticcheck"),
+            "Static analysis cache.",
+        ),
+        r(
+            Dev,
+            "node-gyp headers",
+            Safe,
+            Dir,
+            At("~/.cache/node-gyp"),
+            "Downloaded Node headers used to compile native modules.",
+        ),
+        r(
+            Dev,
+            "Electron downloads",
+            Safe,
+            Dir,
+            At("~/.cache/electron"),
+            "Electron binaries fetched by package installs.",
+        ),
+        r(
+            Dev,
+            "electron-builder cache",
+            Safe,
+            Dir,
+            At("~/.cache/electron-builder"),
+            "Packaging tools and prebuilt app images.",
+        ),
+        r(
+            Dev,
+            "Turborepo cache",
+            Safe,
+            Dir,
+            At("~/.cache/turbo"),
+            "Task outputs from previous monorepo runs.",
+        ),
+        r(
+            Dev,
+            "TypeScript cache",
+            Safe,
+            Dir,
+            At("~/.cache/typescript"),
+            "Compiler and language-service cache.",
+        ),
+        r(
+            Dev,
+            "Bazel cache",
+            Safe,
+            Dir,
+            At("~/.cache/bazel"),
+            "Action cache and fetched external repositories.",
+        ),
+        r(
+            Dev,
+            "Yarn cache",
+            Safe,
+            Dir,
+            At("~/.cache/Yarn"),
+            "Downloaded package tarballs.",
+        ),
+        r(
+            Dev,
+            "Deno cache",
+            Safe,
+            Dir,
+            At("~/.cache/deno"),
+            "Remote modules and compiled output.",
+        ),
+        r(
+            Dev,
+            "Composer cache",
+            Safe,
+            Dir,
+            At("~/.cache/composer"),
+            "Downloaded PHP packages.",
+        ),
+        r(
+            Dev,
+            "JetBrains · caches",
+            Safe,
+            Dir,
+            At("~/.cache/JetBrains"),
+            "Index and local history for IntelliJ-family IDEs.",
+        ),
+        r(
+            Dev,
+            "VS Code C++ tools cache",
+            Safe,
+            Dir,
+            At("~/.cache/vscode-cpptools"),
+            "IntelliSense databases and downloaded toolchains.",
+        ),
+        // ───────────────────────────── Browsers ─────────────────────────────
+        r(
+            Browsers,
+            "Brave · cache",
+            Safe,
+            Clear,
+            At("~/.cache/BraveSoftware"),
+            "Page, code and GPU cache. Logins and history live elsewhere.",
+        ),
+        r(
+            Browsers,
+            "Firefox · cache",
+            Safe,
+            Clear,
+            At("~/.cache/mozilla"),
+            "Page cache across profiles.",
+        ),
+        r(
+            Browsers,
+            "Chrome · cache",
+            Safe,
+            Clear,
+            At("~/.cache/google-chrome"),
+            "Page and GPU cache.",
+        ),
+        r(
+            Browsers,
+            "Chromium · cache",
+            Safe,
+            Clear,
+            At("~/.cache/chromium"),
+            "Page and GPU cache.",
+        ),
+        r(
+            Browsers,
+            "Edge · cache",
+            Safe,
+            Clear,
+            At("~/.cache/microsoft-edge"),
+            "Page and GPU cache.",
+        ),
+        // ───────────────────────────── Applications ─────────────────────────
+        r(
+            Apps,
+            "VS Code · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Code",
+                pat: "*Cache*",
+            },
+            "Cache, CachedData, Code Cache, GPUCache and CachedExtensionVSIXs.",
+        ),
+        r(
+            Apps,
+            "VS Code · logs",
+            Safe,
+            Clear,
+            At("~/.config/Code/logs"),
+            "Window and extension host logs.",
+        ),
+        r(
+            Apps,
+            "VS Code · workspace storage",
+            Careful,
+            Each,
+            At("~/.config/Code/User/workspaceStorage"),
+            "Per-workspace state. Clearing resets open editors and extension state.",
+        ),
+        r(
+            Apps,
+            "VS Code · local history",
+            Careful,
+            Each,
+            At("~/.config/Code/User/History"),
+            "Editor's own file-version history.",
+        ),
+        r(
+            Apps,
+            "Cursor · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Cursor",
+                pat: "*Cache*",
+            },
+            "Cache, Code Cache and GPU caches.",
+        ),
+        r(
+            Apps,
+            "Cursor · logs",
+            Safe,
+            Clear,
+            At("~/.config/Cursor/logs"),
+            "Window and extension host logs.",
+        ),
+        r(
+            Apps,
+            "Cursor · workspace storage",
+            Careful,
+            Each,
+            At("~/.config/Cursor/User/workspaceStorage"),
+            "Per-workspace state. Clearing resets open editors and extension state.",
+        ),
+        r(
+            Apps,
+            "Cursor · local history",
+            Careful,
+            Each,
+            At("~/.config/Cursor/User/History"),
+            "Editor's own file-version history.",
+        ),
+        r(
+            Apps,
+            "Slack · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Slack",
+                pat: "*Cache*",
+            },
+            "Render and service-worker caches.",
+        ),
+        r(
+            Apps,
+            "Discord · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/discord",
+                pat: "*Cache*",
+            },
+            "Render caches.",
+        ),
+        r(
+            Apps,
+            "Zed · cache",
+            Safe,
+            Dir,
+            At("~/.cache/zed"),
+            "Language-server and project caches.",
+        ),
+        // ───────────────────────────── System junk ──────────────────────────
+        r(
+            System,
+            "Trash",
+            Rebuildable,
+            Clear,
+            At("~/.local/share/Trash/files"),
+            "Already-deleted files, still occupying space.",
+        ),
+        r(
+            System,
+            "Thumbnails",
+            Safe,
+            Clear,
+            At("~/.cache/thumbnails"),
+            "File-manager preview thumbnails.",
+        ),
+        r(
+            System,
+            "Font cache",
+            Safe,
+            Clear,
+            At("~/.cache/fontconfig"),
+            "Generated font index. Rebuilt on next use.",
+        ),
+        r(
+            System,
+            "Mesa shader cache",
+            Safe,
+            Clear,
+            At("~/.cache/mesa_shader_cache"),
+            "Compiled GPU shaders. Regenerate on next launch.",
+        ),
+        // ───────────────────────────── Downloads clutter ────────────────────
+        r(
+            Downloads,
+            "Linux installers",
+            Rebuildable,
+            Clear,
+            Files {
+                base: "~/Downloads",
+                exts: &["deb", "rpm", "appimage", "snap"],
+                depth: 2,
+                min_mb: 20,
+                older_days: 7,
+            },
+            "Distribution packages and AppImages over 20 MB, older than a week. \
+             The apps are installed; these are the wrappers.",
+        ),
+        // ───────────────────────────── Xcode, iOS & Android ─────────────────
+        r(
+            Mobile,
+            "Android Studio · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.cache/Google",
+                pat: "AndroidStudio*",
+            },
+            "IDE index and build caches, one folder per installed version.",
+        ),
+        r(
+            Mobile,
+            "Android · emulator images",
+            Careful,
+            Each,
+            At("~/Android/Sdk/system-images"),
+            "Emulator system images, 2–8 GB each.",
+        ),
+        // ───────────────────────────── Docker & containers ──────────────────
+        measured(
+            Containers,
+            "Podman · rootless storage",
+            "~/.local/share/containers/storage",
+            "podman system prune -a",
+            "Images, containers and volumes for rootless Podman. Pruning inside \
+             it is what frees space; deleting the directory loses every container.",
+        ),
+        // ───────────────────────────── Needs Terminal ───────────────────────
+        advise(
+            "systemd journal",
+            "sudo journalctl --vacuum-size=200M",
+            "The persistent journal is capped only if you cap it. Check the size \
+             first with: journalctl --disk-usage",
+        ),
+        advise("Distribution package cache", pkg_hint, pkg_detail),
+        advise(
+            "Unused Flatpak runtimes",
+            "flatpak uninstall --unused",
+            "Runtimes left behind after apps were removed or updated.",
+        ),
+        advise(
+            "Systemd core dumps",
+            "sudo rm -f /var/lib/systemd/coredump/*",
+            "Crash dumps from crashed processes. Review them first with: \
+             sudo coredumpctl --no-pager list",
+        ),
+    ]
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_only_advisories_are_not_in_the_linux_catalog() {
+        let labels: Vec<&str> = catalog()
+            .iter()
+            .filter(|r| r.act == Act::Advise)
+            .map(|r| r.label)
+            .collect();
+        for mac_only in ["Time Machine", "Homebrew", "iOS", "Unified system log"] {
+            assert!(
+                !labels.iter().any(|l| l.contains(mac_only)),
+                "macOS-only advisory leaked into the Linux catalog: {mac_only}"
+            );
+        }
+    }
 }
