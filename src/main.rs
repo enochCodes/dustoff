@@ -1,4 +1,4 @@
-//! dustoff — a deep storage cleaner for macOS with a terminal interface.
+//! dustoff — a deep storage cleaner for macOS, Linux and Windows with a terminal interface.
 //!
 //! Default behaviour is deliberately timid: it scans, shows, and selects
 //! nothing. Every destructive path passes through `danger::vet`.
@@ -30,7 +30,7 @@ use crate::util::bytes;
     version,
     about = "Deep storage cleaner with a terminal interface",
     long_about = "Finds reclaimable caches across AI coding agents, build tools, \
-                  browsers, Xcode, and system junk.\n\n\
+                  browsers, IDEs, and system junk.\n\n\
                   With no flags it opens an interactive interface and deletes nothing \
                   until you say so."
 )]

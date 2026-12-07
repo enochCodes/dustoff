@@ -657,11 +657,14 @@ fn report(f: &mut Frame, app: &App, area: Rect) {
                 )));
             }
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "   macOS reports purgeable space lazily; About This Mac may lag.",
-            Style::default().fg(t::DIM).italic(),
-        )));
+        #[cfg(target_os = "macos")]
+        {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "   macOS reports purgeable space lazily; About This Mac may lag.",
+                Style::default().fg(t::DIM).italic(),
+            )));
+        }
     }
     lines.push(Line::from(""));
     lines.push(Line::from(vec![

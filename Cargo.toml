@@ -3,12 +3,12 @@ name = "dustoff"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Deep storage cleaner for macOS with a terminal UI — finds reclaimable caches from AI coding agents, build tools, browsers and Xcode"
+description = "Deep storage cleaner for macOS, Linux and Windows with a terminal UI — finds reclaimable caches from AI coding agents, build tools, browsers and system junk"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/enochCodes/dustoff"
 homepage = "https://github.com/enochCodes/dustoff"
-keywords = ["cleaner", "cache", "disk-space", "tui", "macos"]
+keywords = ["cleaner", "cache", "disk-space", "tui", "cross-platform"]
 categories = ["command-line-utilities", "filesystem", "development-tools"]
 exclude = ["/.github", "/assets"]
 
@@ -30,3 +30,6 @@ strip = true
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

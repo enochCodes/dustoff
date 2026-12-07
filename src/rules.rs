@@ -279,7 +279,8 @@ pub fn catalog() -> Vec<Rule> {
     use Finder::*;
     use Risk::*;
 
-    vec![
+    #[allow(unused_mut)] // only extended on macOS and Windows
+    let mut rules = vec![
         // ───────────────────────────── AI agents & copilots ─────────────────
         r(
             Agents,
@@ -1706,18 +1707,42 @@ pub fn catalog() -> Vec<Rule> {
         ),
         // ───────────────────────────── Needs Terminal ───────────────────────
         advise(
-            "Time Machine local snapshots",
-            "sudo tmutil thinlocalsnapshots / 999999999999 4",
-            "macOS keeps hourly local backups on the internal SSD. They are the single \
-             largest hidden consumer on most Macs and appear only as 'System Data'. \
-             Check first with: tmutil listlocalsnapshots /",
-        ),
-        advise(
             "Docker / OrbStack disk image",
             "docker system prune -a",
             "Covered in detail by the Docker & containers category, which asks the \
              daemon what is reclaimable. This is the blunt equivalent. Add --volumes \
              only if you are certain no volume holds data you want.",
+        ),
+        advise(
+            "Go caches, the supported way",
+            "go clean -cache -modcache -fuzzcache",
+            "Equivalent to the Go entries above, run through the toolchain so it \
+             rebuilds its bookkeeping correctly.",
+        ),
+    ];
+
+    // The catalog is one list; entries for another OS simply find nothing and
+    // are skipped by `scan::resolve`. Advisories are the exception — they have
+    // no path to fail on — so the platform-specific ones are compiled in only
+    // where they make sense.
+    #[cfg(target_os = "macos")]
+    rules.extend(macos_advisories());
+    #[cfg(target_os = "windows")]
+    rules.extend(windows_rules());
+
+    rules
+}
+
+/// Needs-Terminal entries that only make sense on macOS.
+#[cfg(target_os = "macos")]
+fn macos_advisories() -> Vec<Rule> {
+    vec![
+        advise(
+            "Time Machine local snapshots",
+            "sudo tmutil thinlocalsnapshots / 999999999999 4",
+            "macOS keeps hourly local backups on the internal SSD. They are the single \
+             largest hidden consumer on most Macs and appear only as 'System Data'. \
+             Check first with: tmutil listlocalsnapshots /",
         ),
         advise(
             "Unavailable iOS simulators",
@@ -1736,12 +1761,6 @@ pub fn catalog() -> Vec<Rule> {
             "Old formula versions and every downloaded bottle.",
         ),
         advise(
-            "Go caches, the supported way",
-            "go clean -cache -modcache -fuzzcache",
-            "Equivalent to the Go entries above, run through the toolchain so it \
-             rebuilds its bookkeeping correctly.",
-        ),
-        advise(
             "Unified system log store",
             "sudo log erase --all",
             "The system-wide log database. Frequently 2–5 GB.",
@@ -1753,4 +1772,575 @@ pub fn catalog() -> Vec<Rule> {
              these are not regenerated.",
         ),
     ]
+}
+
+/// Windows catalog. Per-user caches live under `AppData\Local`; roaming app
+/// state (Electron apps, VS Code) under `AppData\Roaming`. Rules are written
+/// with `/` and rewritten by `expand`. Paths this machine does not have are
+/// skipped by `scan::resolve`, and everything still passes through
+/// `danger::vet`, which refuses anything outside the user profile.
+#[cfg(target_os = "windows")]
+fn windows_rules() -> Vec<Rule> {
+    use Act::*;
+    use Cat::*;
+    use Finder::*;
+    use Risk::*;
+
+    vec![
+        // ───────────────────────────── AI agents & copilots ─────────────────
+        r(
+            Agents,
+            "Cursor · render cache",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Roaming/Cursor",
+                pat: "*Cache*",
+            },
+            "Electron caches — Cache, CachedData, Code Cache, GPUCache.",
+        ),
+        r(
+            Agents,
+            "Cursor · logs",
+            Safe,
+            Dir,
+            At("~/AppData/Roaming/Cursor/logs"),
+            "Editor logs.",
+        ),
+        r(
+            Agents,
+            "Cursor · workspace storage",
+            Careful,
+            Each,
+            At("~/AppData/Roaming/Cursor/User/workspaceStorage"),
+            "Per-workspace state: open editors, undo stacks, chat threads.",
+        ),
+        r(
+            Agents,
+            "Cursor · local history",
+            Careful,
+            Each,
+            At("~/AppData/Roaming/Cursor/User/History"),
+            "Cursor's own file-version history. Your only undo for some edits.",
+        ),
+        r(
+            Agents,
+            "Windsurf · render cache",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Roaming/Windsurf",
+                pat: "*Cache*",
+            },
+            "Electron caches.",
+        ),
+        // ───────────────────────────── Build & package caches ───────────────
+        r(
+            Dev,
+            "Go build cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/go-build"),
+            "Compiled package objects. Uncapped and never evicted.",
+        ),
+        r(
+            Dev,
+            "Go · gopls cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/gopls"),
+            "Language-server indexes and parse caches.",
+        ),
+        r(
+            Dev,
+            "Go · golangci-lint cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/golangci-lint"),
+            "Linter result cache.",
+        ),
+        r(
+            Dev,
+            "Go · staticcheck cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/staticcheck"),
+            "Static analysis cache.",
+        ),
+        r(
+            Dev,
+            "npm · package cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/npm-cache"),
+            "Downloaded tarballs. `npm install` refetches what it needs.",
+        ),
+        r(
+            Dev,
+            "Yarn · cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/Yarn/Cache"),
+            "Downloaded package tarballs.",
+        ),
+        r(
+            Dev,
+            "pnpm · content store (Windows)",
+            Rebuildable,
+            Dir,
+            At("~/AppData/Local/pnpm/store"),
+            "Hard-linked package store shared by every project. Re-downloads on the \
+             next install.",
+        ),
+        r(
+            Dev,
+            "pnpm · metadata cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/pnpm-cache"),
+            "Registry metadata.",
+        ),
+        r(
+            Dev,
+            "pip · cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/pip/Cache"),
+            "Downloaded wheels and HTTP cache.",
+        ),
+        r(
+            Dev,
+            "uv · cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/uv/cache"),
+            "Downloaded and built Python packages.",
+        ),
+        r(
+            Dev,
+            "NuGet · HTTP and plugin caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/NuGet",
+                pat: "*-cache",
+            },
+            "v3-cache and plugins-cache. Restored on the next `dotnet restore`.",
+        ),
+        r(
+            Dev,
+            "node-gyp headers (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/node-gyp"),
+            "Downloaded Node headers used to compile native modules.",
+        ),
+        r(
+            Dev,
+            "Electron downloads (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/electron/Cache"),
+            "Electron binaries fetched by package installs.",
+        ),
+        r(
+            Dev,
+            "electron-builder cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/electron-builder/Cache"),
+            "Packaging tools and prebuilt app images.",
+        ),
+        r(
+            Dev,
+            "Deno cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/deno"),
+            "Remote modules and compiled output.",
+        ),
+        r(
+            Dev,
+            "Composer cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/Composer"),
+            "Downloaded PHP packages.",
+        ),
+        r(
+            Dev,
+            "TypeScript cache (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Local/Microsoft/TypeScript"),
+            "Language-service type acquisition cache.",
+        ),
+        r(
+            Dev,
+            "VS Code C++ tools cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/Microsoft/vscode-cpptools"),
+            "IntelliSense databases.",
+        ),
+        r(
+            Dev,
+            "JetBrains · IDE caches",
+            Rebuildable,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/JetBrains",
+                pat: "*20*",
+            },
+            "Index, logs and local history per IDE version. Toolbox and its installed \
+             IDEs sit beside these and are not matched.",
+        ),
+        // ───────────────────────────── Xcode, iOS & Android ─────────────────
+        r(
+            Mobile,
+            "Android Studio · caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/Google",
+                pat: "AndroidStudio*",
+            },
+            "IDE index and build caches, one folder per installed version.",
+        ),
+        r(
+            Mobile,
+            "Android · emulator images (Windows)",
+            Careful,
+            Each,
+            At("~/AppData/Local/Android/Sdk/system-images"),
+            "Emulator system images, 2–8 GB each.",
+        ),
+        // ───────────────────────────── Browsers ─────────────────────────────
+        r(
+            Browsers,
+            "Chrome · cache (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/Google/Chrome/User Data/Default",
+                pat: "*Cache*",
+            },
+            "Page, code and GPU caches for the default profile. Logins and history \
+             are stored elsewhere.",
+        ),
+        r(
+            Browsers,
+            "Chrome · shader caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/Google/Chrome/User Data",
+                pat: "*ShaderCache",
+            },
+            "Compiled GPU shaders.",
+        ),
+        r(
+            Browsers,
+            "Edge · cache (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/Microsoft/Edge/User Data/Default",
+                pat: "*Cache*",
+            },
+            "Page, code and GPU caches for the default profile.",
+        ),
+        r(
+            Browsers,
+            "Edge · shader caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/Microsoft/Edge/User Data",
+                pat: "*ShaderCache",
+            },
+            "Compiled GPU shaders.",
+        ),
+        r(
+            Browsers,
+            "Brave · cache (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/BraveSoftware/Brave-Browser/User Data/Default",
+                pat: "*Cache*",
+            },
+            "Page, code and GPU caches for the default profile.",
+        ),
+        r(
+            Browsers,
+            "Firefox · cache (Windows)",
+            Safe,
+            Each,
+            At("~/AppData/Local/Mozilla/Firefox/Profiles"),
+            "Per-profile page cache. Bookmarks, logins and history live under \
+             Roaming and are untouched.",
+        ),
+        // ───────────────────────────── Applications ─────────────────────────
+        r(
+            Apps,
+            "VS Code · render caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Roaming/Code",
+                pat: "*Cache*",
+            },
+            "Cache, CachedData, Code Cache, GPUCache and CachedExtensionVSIXs.",
+        ),
+        r(
+            Apps,
+            "VS Code · logs (Windows)",
+            Safe,
+            Dir,
+            At("~/AppData/Roaming/Code/logs"),
+            "Window and extension host logs.",
+        ),
+        r(
+            Apps,
+            "VS Code · workspace storage (Windows)",
+            Careful,
+            Each,
+            At("~/AppData/Roaming/Code/User/workspaceStorage"),
+            "Per-workspace state. Clearing resets open editors and extension state.",
+        ),
+        r(
+            Apps,
+            "VS Code · local history (Windows)",
+            Careful,
+            Each,
+            At("~/AppData/Roaming/Code/User/History"),
+            "The editor's own file-version history.",
+        ),
+        r(
+            Apps,
+            "Slack · caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Roaming/Slack",
+                pat: "*Cache*",
+            },
+            "Render and service-worker caches.",
+        ),
+        r(
+            Apps,
+            "Discord · caches (Windows)",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Roaming/discord",
+                pat: "*Cache*",
+            },
+            "Render caches.",
+        ),
+        r(
+            Apps,
+            "Spotify · cache",
+            Safe,
+            Dir,
+            At("~/AppData/Local/Spotify/Data"),
+            "Streaming cache. Downloaded playlists are kept elsewhere.",
+        ),
+        // ───────────────────────────── Docker & containers ──────────────────
+        measured(
+            Containers,
+            "Docker Desktop · WSL2 disk",
+            "~/AppData/Local/Docker/wsl/disk/docker_data.vhdx",
+            "docker system df   # then prune below; the file shrinks after Docker Desktop > Troubleshoot > Clean / Purge data",
+            "Every image, container and volume lives in this one virtual disk. \
+             Deleting it by hand destroys all of them at once, so it is reported, \
+             never removed. Pruning is what frees space inside it.",
+        ),
+        // ───────────────────────────── System junk ──────────────────────────
+        r(
+            System,
+            "User temp files",
+            Rebuildable,
+            Clear,
+            At("~/AppData/Local/Temp"),
+            "Installer and application scratch space. Files a running program holds \
+             open are skipped and reported.",
+        ),
+        r(
+            System,
+            "Crash dumps",
+            Safe,
+            Clear,
+            At("~/AppData/Local/CrashDumps"),
+            "Process memory dumps from crashed applications. Often hundreds of MB each.",
+        ),
+        r(
+            System,
+            "Windows Error Reporting",
+            Safe,
+            Clear,
+            At("~/AppData/Local/Microsoft/Windows/WER"),
+            "Queued and archived crash reports.",
+        ),
+        r(
+            System,
+            "Thumbnail cache",
+            Safe,
+            Item,
+            Glob {
+                base: "~/AppData/Local/Microsoft/Windows/Explorer",
+                pat: "thumbcache_*",
+            },
+            "Explorer preview thumbnails. Rebuilt on demand; Explorer holds them open, \
+             so some may be skipped until it restarts.",
+        ),
+        r(
+            System,
+            "Internet cache",
+            Safe,
+            Clear,
+            At("~/AppData/Local/Microsoft/Windows/INetCache"),
+            "Cached web content for Windows components and legacy apps.",
+        ),
+        r(
+            System,
+            "DirectX shader cache",
+            Safe,
+            Clear,
+            At("~/AppData/Local/D3DSCache"),
+            "Compiled shaders. Rebuilt the next time a game or app needs them.",
+        ),
+        r(
+            System,
+            "NVIDIA shader caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/NVIDIA",
+                pat: "*Cache",
+            },
+            "DXCache and GLCache. Rebuilt on demand.",
+        ),
+        r(
+            System,
+            "AMD shader caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/AppData/Local/AMD",
+                pat: "*Cache",
+            },
+            "DxCache, GLCache and VkCache. Rebuilt on demand.",
+        ),
+        // ───────────────────────────── Downloads clutter ────────────────────
+        r(
+            Downloads,
+            "Windows installers",
+            Rebuildable,
+            Clear,
+            Files {
+                base: "~/Downloads",
+                exts: &["msi", "msix", "msixbundle", "appx", "appxbundle"],
+                depth: 2,
+                min_mb: 20,
+                older_days: 7,
+            },
+            "Installer packages over 20 MB, older than a week. The apps are installed; \
+             these are the wrappers.",
+        ),
+        r(
+            Downloads,
+            "Setup executables",
+            Careful,
+            Clear,
+            Files {
+                base: "~/Downloads",
+                exts: &["exe"],
+                depth: 2,
+                min_mb: 50,
+                older_days: 30,
+            },
+            "Large .exe files older than a month. Most are installers, but a portable \
+             app looks the same — check before selecting.",
+        ),
+        // ───────────────────────────── Needs Terminal ───────────────────────
+        advise(
+            "Windows component store",
+            "Dism.exe /Online /Cleanup-Image /StartComponentCleanup   # elevated",
+            "Superseded system updates kept in WinSxS. Often several GB. Run it from \
+             an administrator terminal; add /ResetBase only if you will never uninstall \
+             an update.",
+        ),
+        advise(
+            "Disk Cleanup · system files",
+            "cleanmgr /sageset:1 ; cleanmgr /sagerun:1",
+            "Windows Update downloads, delivery optimisation files, and a previous \
+             Windows installation (Windows.old, 10+ GB). Pick the boxes once with \
+             /sageset, then run.",
+        ),
+        advise(
+            "Recycle Bin",
+            "Clear-RecycleBin -Force   # PowerShell",
+            "Deleted files across every drive. Lives outside your profile, so it is \
+             never touched directly.",
+        ),
+        advise(
+            "Hibernation file",
+            "powercfg /hibernate off   # elevated",
+            "hiberfil.sys is typically 40–75% of RAM. Turning hibernation off also \
+             disables Fast Startup.",
+        ),
+        advise(
+            "WSL virtual disks",
+            "wsl --shutdown ; Optimize-VHD -Path <ext4.vhdx> -Mode Full   # elevated",
+            "A WSL distribution's disk grows but never shrinks on its own. Free space \
+             inside the distro first, then compact the .vhdx. Locate it with: \
+             Get-ChildItem $env:LOCALAPPDATA\\Packages -Recurse -Filter ext4.vhdx",
+        ),
+        advise(
+            "Scoop cache",
+            "scoop cache rm * ; scoop cleanup *",
+            "Downloaded installers and superseded app versions.",
+        ),
+    ]
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn macos_only_advisories_are_not_in_the_windows_catalog() {
+        let labels: Vec<&str> = catalog()
+            .iter()
+            .filter(|r| r.act == Act::Advise)
+            .map(|r| r.label)
+            .collect();
+        for mac_only in ["Time Machine", "Homebrew", "iOS", "Unified system log"] {
+            assert!(
+                !labels.iter().any(|l| l.contains(mac_only)),
+                "macOS-only advisory leaked into the Windows catalog: {mac_only}"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_catalog_is_present_and_every_path_is_in_the_profile() {
+        let rules = catalog();
+        assert!(rules.iter().any(|r| r.label == "User temp files"));
+        for rule in &rules {
+            if let Finder::At(p) | Finder::Glob { base: p, .. } = &rule.find {
+                if p.is_empty() {
+                    continue;
+                }
+                assert!(
+                    p.starts_with("~/"),
+                    "{}: rule path must live under ~: {p}",
+                    rule.label
+                );
+                assert!(!p.contains('\\'), "{}: use `/` in rule paths", rule.label);
+            }
+        }
+    }
 }

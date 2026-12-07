@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 
 /// Format a byte count the way a storage tool should: terse, aligned, honest.
@@ -25,12 +26,16 @@ pub fn bytes(n: u64) -> String {
 }
 
 pub fn home() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
 }
 
 /// Expand a leading `~` against the real home directory.
 pub fn expand(s: &str) -> PathBuf {
     if let Some(rest) = s.strip_prefix("~/") {
+        // Rules are written with `/`; Windows wants its own separator so paths
+        // compare and display consistently.
+        #[cfg(windows)]
+        let rest = rest.replace('/', "\\");
         home().join(rest)
     } else if s == "~" {
         home()
@@ -43,7 +48,12 @@ pub fn expand(s: &str) -> PathBuf {
 pub fn tilde(p: &Path) -> String {
     let h = home();
     match p.strip_prefix(&h) {
-        Ok(rest) => format!("~/{}", rest.display()),
+        Ok(rest) => {
+            let rest = rest.display().to_string();
+            #[cfg(windows)]
+            let rest = rest.replace('\\', "/");
+            format!("~/{rest}")
+        }
         Err(_) => p.display().to_string(),
     }
 }
@@ -86,8 +96,35 @@ impl Disk {
     }
 }
 
+/// Usage of the drive that holds the user's profile, which is where everything
+/// this program cleans lives.
+#[cfg(windows)]
+pub fn disk_usage() -> Disk {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide: Vec<u16> = home()
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the three
+    // out-pointers reference live stack integers.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+    if ok == 0 || total == 0 {
+        return Disk::default();
+    }
+    Disk {
+        total,
+        used: total.saturating_sub(free),
+        free: avail,
+    }
+}
+
 /// Read the boot volume's usage. `df` is the portable answer across macOS and Linux,
 /// and avoids pulling libc in just for statvfs.
+#[cfg(unix)]
 pub fn disk_usage() -> Disk {
     let out = Command::new("df").args(["-k", "/"]).output();
     let Ok(out) = out else { return Disk::default() };

@@ -354,8 +354,21 @@ fn make_writable(path: &Path) {
     }
 }
 
+/// Windows refuses to delete files carrying the read-only attribute, which Go's
+/// module cache and some git object stores set.
 #[cfg(not(unix))]
-fn make_writable(_path: &Path) {}
+#[allow(clippy::permissions_set_readonly_false)]
+fn make_writable(path: &Path) {
+    for e in WalkDir::new(path).follow_links(false).into_iter().flatten() {
+        if let Ok(md) = e.metadata() {
+            let mut p = md.permissions();
+            if p.readonly() {
+                p.set_readonly(false);
+                let _ = fs::set_permissions(e.path(), p);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -565,6 +578,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn removes_read_only_trees_like_the_go_module_cache() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::util::home().join(format!(".dustoff-ro-{}", std::process::id()));
@@ -596,6 +610,29 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn removes_read_only_trees_on_windows() {
+        let dir = crate::util::home().join(format!(".dustoff-ro-{}", std::process::id()));
+        fs::create_dir_all(dir.join("mod/pkg")).unwrap();
+        let f = dir.join("mod/pkg/src.go");
+        fs::write(&f, vec![0u8; 64]).unwrap();
+        let mut perm = fs::metadata(&f).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&f, perm).unwrap();
+
+        let out = purge(&[item(dir.join("mod"), Act::Dir, 64)], Mode::Permanent);
+        assert!(
+            out.failed.is_empty(),
+            "unexpected failures: {:?}",
+            out.failed
+        );
+        assert!(!dir.join("mod").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)] // on Windows the temp dir lives inside the user profile
     fn refuses_to_act_outside_home_even_when_asked() {
         let bait = std::env::temp_dir().join(format!("dustoff-bait-{}", std::process::id()));
         fs::create_dir_all(&bait).unwrap();
