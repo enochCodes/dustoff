@@ -1,6 +1,6 @@
 [package]
 name = "dustoff"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Deep storage cleaner for macOS, Linux and Windows with a terminal UI — finds reclaimable caches from AI coding agents, build tools, browsers and system junk"
