@@ -500,6 +500,7 @@ dependencies = [
  "rayon",
  "trash",
  "walkdir",
+ "windows-sys",
 ]
 
 [[package]]
