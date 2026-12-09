@@ -2,7 +2,7 @@
 name = "dustoff"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Deep storage cleaner for macOS, Linux and Windows with a terminal UI — finds reclaimable caches from AI coding agents, build tools, browsers and system junk"
 license = "MIT"
 readme = "README.md"

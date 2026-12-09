@@ -11,7 +11,7 @@ This file is for AI agents that install or run dustoff on a user's behalf.
 Prebuilt binaries are attached to each release (with `.sha256` files):
 https://github.com/enochCodes/dustoff/releases
 
-Or build from source (Rust 1.85+):
+Or build from source (Rust 1.88+):
 
     cargo install --git https://github.com/enochCodes/dustoff
 

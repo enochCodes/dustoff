@@ -51,7 +51,7 @@ up — and the AI-agent and container categories are not covered by any of them.
 
 ## Install
 
-Needs Rust 1.85 or newer. If you don't have it:
+Needs Rust 1.88 or newer. If you don't have it:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
