@@ -279,7 +279,10 @@ pub fn catalog() -> Vec<Rule> {
     use Finder::*;
     use Risk::*;
 
-    #[allow(unused_mut)] // only extended on macOS and Windows
+    // Grown in place by the platform sections below (macOS, Linux, Windows).
+    // On any other target nothing extends it, and the compiler then flags the
+    // mut as unused — silence it rather than reshaping the catalog.
+    #[allow(unused_mut)]
     let mut rules = vec![
         // ───────────────────────────── AI agents & copilots ─────────────────
         r(
@@ -1727,6 +1730,8 @@ pub fn catalog() -> Vec<Rule> {
     // where they make sense.
     #[cfg(target_os = "macos")]
     rules.extend(macos_advisories());
+    #[cfg(target_os = "linux")]
+    rules.extend(linux_rules());
     #[cfg(target_os = "windows")]
     rules.extend(windows_rules());
 
@@ -1772,6 +1777,476 @@ fn macos_advisories() -> Vec<Rule> {
              these are not regenerated.",
         ),
     ]
+}
+
+/// Linux equivalents of the macOS entries above. Most tools follow the XDG
+/// layout, so caches live under `~/.cache` and profiles under `~/.config`.
+/// Paths this machine does not have are skipped by `scan::resolve`.
+#[cfg(target_os = "linux")]
+fn linux_rules() -> Vec<Rule> {
+    use Act::*;
+    use Cat::*;
+    use Finder::*;
+    use Risk::*;
+
+    // Pick the package manager the host actually has, so the command we offer
+    // is never a command for some other distribution. Nothing recognized here
+    // (NixOS, Gentoo, something exotic) means no advisory at all: a wrong
+    // guess is worse than silence.
+    let pkg: Option<(&str, &str)> = if std::path::Path::new("/etc/apt").is_dir() {
+        Some((
+            "sudo apt-get clean",
+            "Downloaded .deb packages in /var/cache/apt. Re-downloadable, never \
+             needed for an installed program.",
+        ))
+    } else if std::path::Path::new("/etc/dnf").is_dir() {
+        Some((
+            "sudo dnf clean all",
+            "Downloaded RPM packages and cached metadata. Re-downloadable, never \
+             needed for an installed program.",
+        ))
+    } else if std::path::Path::new("/etc/pacman.conf").is_file() {
+        Some((
+            "sudo pacman -Sc",
+            "Cached packages in /var/cache/pacman/pkg. Keep them if you may need \
+             to downgrade; they are re-downloadable otherwise.",
+        ))
+    } else if std::path::Path::new("/etc/zypp").is_dir() {
+        Some((
+            "sudo zypper clean",
+            "Cached RPM packages and repository metadata in /var/cache/zypp. \
+             Re-downloadable.",
+        ))
+    } else if std::path::Path::new("/etc/apk").is_dir() {
+        Some((
+            "sudo apk cache clean",
+            "Cached .apk packages, kept only when the local cache is enabled \
+             (diskless/LBU setups).",
+        ))
+    } else {
+        None
+    };
+
+    let mut out = vec![
+        // ───────────────────────────── AI agents & copilots ─────────────────
+        r(
+            Agents,
+            "OpenCode · cache",
+            Safe,
+            Dir,
+            At("~/.cache/opencode"),
+            "Language-server and session cache. Regenerates on next launch.",
+        ),
+        r(
+            Agents,
+            "OpenCode Desktop · updater downloads",
+            Safe,
+            Dir,
+            At("~/.cache/@opencodedesktop-updater"),
+            "Installers and delta updates kept after an update.",
+        ),
+        r(
+            Agents,
+            "OpenCode Desktop · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/ai.opencode.desktop",
+                pat: "*Cache*",
+            },
+            "Cache, Code Cache and GPU caches.",
+        ),
+        // ───────────────────────────── Build & package caches ───────────────
+        r(
+            Dev,
+            "Go build cache",
+            Safe,
+            Dir,
+            At("~/.cache/go-build"),
+            "Compiled package objects. Uncapped and never evicted.",
+        ),
+        r(
+            Dev,
+            "Go · gopls cache",
+            Safe,
+            Dir,
+            At("~/.cache/gopls"),
+            "Language-server indexes and parse caches.",
+        ),
+        r(
+            Dev,
+            "Go · goimports cache",
+            Safe,
+            Dir,
+            At("~/.cache/goimports"),
+            "Import-resolution cache.",
+        ),
+        r(
+            Dev,
+            "Go · golangci-lint cache",
+            Safe,
+            Dir,
+            At("~/.cache/golangci-lint"),
+            "Linter result cache.",
+        ),
+        r(
+            Dev,
+            "Go · staticcheck cache",
+            Safe,
+            Dir,
+            At("~/.cache/staticcheck"),
+            "Static analysis cache.",
+        ),
+        r(
+            Dev,
+            "node-gyp headers",
+            Safe,
+            Dir,
+            At("~/.cache/node-gyp"),
+            "Downloaded Node headers used to compile native modules.",
+        ),
+        r(
+            Dev,
+            "Electron downloads",
+            Safe,
+            Dir,
+            At("~/.cache/electron"),
+            "Electron binaries fetched by package installs.",
+        ),
+        r(
+            Dev,
+            "electron-builder cache",
+            Safe,
+            Dir,
+            At("~/.cache/electron-builder"),
+            "Packaging tools and prebuilt app images.",
+        ),
+        r(
+            Dev,
+            "Turborepo cache",
+            Safe,
+            Dir,
+            At("~/.cache/turbo"),
+            "Task outputs from previous monorepo runs.",
+        ),
+        r(
+            Dev,
+            "TypeScript cache",
+            Safe,
+            Dir,
+            At("~/.cache/typescript"),
+            "Compiler and language-service cache.",
+        ),
+        r(
+            Dev,
+            "Bazel cache",
+            Safe,
+            Dir,
+            At("~/.cache/bazel"),
+            "Action cache and fetched external repositories.",
+        ),
+        r(
+            Dev,
+            "Yarn cache",
+            Safe,
+            Dir,
+            // Lowercase: Linux caches live under the XDG name, and Linux
+            // filesystems are case-sensitive. The macOS entry above keeps the
+            // `~/Library/Caches/Yarn` casing that Yarn uses there.
+            At("~/.cache/yarn"),
+            "Downloaded package tarballs.",
+        ),
+        r(
+            Dev,
+            "Deno cache",
+            Safe,
+            Dir,
+            At("~/.cache/deno"),
+            "Remote modules and compiled output.",
+        ),
+        r(
+            Dev,
+            "Composer cache",
+            Safe,
+            Dir,
+            At("~/.cache/composer"),
+            "Downloaded PHP packages.",
+        ),
+        r(
+            Dev,
+            "JetBrains · caches",
+            Safe,
+            Dir,
+            At("~/.cache/JetBrains"),
+            "Index and local history for IntelliJ-family IDEs.",
+        ),
+        r(
+            Dev,
+            "VS Code C++ tools cache",
+            Safe,
+            Dir,
+            At("~/.cache/vscode-cpptools"),
+            "IntelliSense databases and downloaded toolchains.",
+        ),
+        // ───────────────────────────── Browsers ─────────────────────────────
+        r(
+            Browsers,
+            "Brave · cache",
+            Safe,
+            Clear,
+            At("~/.cache/BraveSoftware"),
+            "Page, code and GPU cache. Logins and history live elsewhere.",
+        ),
+        r(
+            Browsers,
+            "Firefox · cache",
+            Safe,
+            Clear,
+            At("~/.cache/mozilla"),
+            "Page cache across profiles.",
+        ),
+        r(
+            Browsers,
+            "Chrome · cache",
+            Safe,
+            Clear,
+            At("~/.cache/google-chrome"),
+            "Page and GPU cache.",
+        ),
+        r(
+            Browsers,
+            "Chromium · cache",
+            Safe,
+            Clear,
+            At("~/.cache/chromium"),
+            "Page and GPU cache.",
+        ),
+        r(
+            Browsers,
+            "Edge · cache",
+            Safe,
+            Clear,
+            At("~/.cache/microsoft-edge"),
+            "Page and GPU cache.",
+        ),
+        // ───────────────────────────── Applications ─────────────────────────
+        r(
+            Apps,
+            "VS Code · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Code",
+                pat: "*Cache*",
+            },
+            "Cache, CachedData, Code Cache, GPUCache and CachedExtensionVSIXs.",
+        ),
+        r(
+            Apps,
+            "VS Code · logs",
+            Safe,
+            Clear,
+            At("~/.config/Code/logs"),
+            "Window and extension host logs.",
+        ),
+        r(
+            Apps,
+            "VS Code · workspace storage",
+            Careful,
+            Each,
+            At("~/.config/Code/User/workspaceStorage"),
+            "Per-workspace state. Clearing resets open editors and extension state.",
+        ),
+        r(
+            Apps,
+            "VS Code · local history",
+            Careful,
+            Each,
+            At("~/.config/Code/User/History"),
+            "Editor's own file-version history.",
+        ),
+        r(
+            Apps,
+            "Cursor · render caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Cursor",
+                pat: "*Cache*",
+            },
+            "Cache, Code Cache and GPU caches.",
+        ),
+        r(
+            Apps,
+            "Cursor · logs",
+            Safe,
+            Clear,
+            At("~/.config/Cursor/logs"),
+            "Window and extension host logs.",
+        ),
+        r(
+            Apps,
+            "Cursor · workspace storage",
+            Careful,
+            Each,
+            At("~/.config/Cursor/User/workspaceStorage"),
+            "Per-workspace state. Clearing resets open editors and extension state.",
+        ),
+        r(
+            Apps,
+            "Cursor · local history",
+            Careful,
+            Each,
+            At("~/.config/Cursor/User/History"),
+            "Editor's own file-version history.",
+        ),
+        r(
+            Apps,
+            "Slack · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/Slack",
+                pat: "*Cache*",
+            },
+            "Render and service-worker caches.",
+        ),
+        r(
+            Apps,
+            "Discord · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.config/discord",
+                pat: "*Cache*",
+            },
+            "Render caches.",
+        ),
+        r(
+            Apps,
+            "Zed · cache",
+            Safe,
+            Dir,
+            At("~/.cache/zed"),
+            "Language-server and project caches.",
+        ),
+        // ───────────────────────────── System junk ──────────────────────────
+        r(
+            System,
+            "Trash",
+            Rebuildable,
+            Clear,
+            // The Trash folder itself, not just files/: each deleted file has a
+            // matching .trashinfo in info/, and clearing files/ alone leaves
+            // those behind — file managers then show ghost entries that cannot
+            // be restored. Clearing the parent removes both in one pass.
+            At("~/.local/share/Trash"),
+            "Already-deleted files, still occupying space. Clears files/ and the \
+             .trashinfo metadata in info/ together, so nothing points at files \
+             that are gone.",
+        ),
+        r(
+            System,
+            "Thumbnails",
+            Safe,
+            Clear,
+            At("~/.cache/thumbnails"),
+            "File-manager preview thumbnails.",
+        ),
+        r(
+            System,
+            "Font cache",
+            Safe,
+            Clear,
+            At("~/.cache/fontconfig"),
+            "Generated font index. Rebuilt on next use.",
+        ),
+        r(
+            System,
+            "Mesa shader cache",
+            Safe,
+            Clear,
+            At("~/.cache/mesa_shader_cache"),
+            "Compiled GPU shaders. Regenerate on next launch.",
+        ),
+        // ───────────────────────────── Downloads clutter ────────────────────
+        r(
+            Downloads,
+            "Linux installers",
+            Rebuildable,
+            Clear,
+            Files {
+                base: "~/Downloads",
+                exts: &["deb", "rpm", "appimage", "snap"],
+                depth: 2,
+                min_mb: 20,
+                older_days: 7,
+            },
+            "Distribution packages and AppImages over 20 MB, older than a week. \
+             The apps are installed; these are the wrappers.",
+        ),
+        // ───────────────────────────── Xcode, iOS & Android ─────────────────
+        r(
+            Mobile,
+            "Android Studio · caches",
+            Safe,
+            Dir,
+            Glob {
+                base: "~/.cache/Google",
+                pat: "AndroidStudio*",
+            },
+            "IDE index and build caches, one folder per installed version.",
+        ),
+        r(
+            Mobile,
+            "Android · emulator images",
+            Careful,
+            Each,
+            At("~/Android/Sdk/system-images"),
+            "Emulator system images, 2–8 GB each.",
+        ),
+        // ───────────────────────────── Docker & containers ──────────────────
+        measured(
+            Containers,
+            "Podman · rootless storage",
+            "~/.local/share/containers/storage",
+            "podman system prune -a",
+            "Images, containers and volumes for rootless Podman. Pruning inside \
+             it is what frees space; deleting the directory loses every container.",
+        ),
+        // ───────────────────────────── Needs Terminal ───────────────────────
+        advise(
+            "systemd journal",
+            "sudo journalctl --vacuum-size=200M",
+            "The persistent journal is capped only if you cap it. Check the size \
+             first with: journalctl --disk-usage",
+        ),
+    ];
+
+    // Only offered when a package manager whose command we know is actually
+    // present — never a guess for a distribution this is not.
+    if let Some((pkg_hint, pkg_detail)) = pkg {
+        out.push(advise("Distribution package cache", pkg_hint, pkg_detail));
+    }
+
+    out.push(advise(
+        "Unused Flatpak runtimes",
+        "flatpak uninstall --unused",
+        "Runtimes left behind after apps were removed or updated.",
+    ));
+    // Not a `sudo rm` glob into a root-owned directory: tmpfiles applies the
+    // age policy systemd itself ships (see the 2w entry for this directory in
+    // /usr/lib/tmpfiles.d/systemd.conf), and coredumpctl shows what is there
+    // before anything goes.
+    out.push(advise(
+        "Systemd core dumps",
+        "sudo systemd-tmpfiles --clean",
+        "Crash dumps from crashed processes. Review them first with: \
+         sudo coredumpctl --no-pager list. This cleans on systemd's own age \
+         policy (two weeks) rather than deleting everything in one glob.",
+    ));
+
+    out
 }
 
 /// Windows catalog. Per-user caches live under `AppData\Local`; roaming app
@@ -2304,6 +2779,116 @@ fn windows_rules() -> Vec<Rule> {
             "Downloaded installers and superseded app versions.",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The literal `At` path of a rule, for pinning exactly where one points.
+    fn literal_path(rule: &Rule) -> Option<&'static str> {
+        match &rule.find {
+            Finder::At(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn catalog_is_never_empty() {
+        assert!(!catalog().is_empty(), "the catalog must never be empty");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_catalog_is_populated_and_covers_every_section() {
+        let rules = catalog();
+        assert!(!rules.is_empty(), "the Linux catalog must not be empty");
+        // Every section the Linux build promises content for, from AI agents
+        // down to Needs Terminal, must have at least one entry.
+        for cat in CATS {
+            assert!(
+                rules.iter().any(|r| r.cat == *cat),
+                "Linux catalog is missing the {cat:?} section"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn macos_only_advisories_are_not_in_the_linux_catalog() {
+        let labels: Vec<&str> = catalog()
+            .iter()
+            .filter(|r| r.act == Act::Advise)
+            .map(|r| r.label)
+            .collect();
+        for mac_only in ["Time Machine", "Homebrew", "iOS", "Unified system log"] {
+            assert!(
+                !labels.iter().any(|l| l.contains(mac_only)),
+                "macOS-only advisory leaked into the Linux catalog: {mac_only}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_yarn_cache_uses_the_lowercase_xdg_path() {
+        // Yarn classic on Linux caches under the lowercase XDG name. Linux
+        // filesystems are case-sensitive, so the macOS casing
+        // (`~/.cache/Yarn`) never matched anything.
+        let rules = catalog();
+        let yarn = rules
+            .iter()
+            .find(|r| r.label == "Yarn cache")
+            .expect("the Linux catalog should have a Yarn entry");
+        assert_eq!(literal_path(yarn), Some("~/.cache/yarn"));
+        assert!(
+            !rules
+                .iter()
+                .any(|r| literal_path(r) == Some("~/.cache/Yarn")),
+            "the macOS-cased Yarn path must not appear in the Linux catalog"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_trash_rule_clears_files_and_info_together() {
+        // Emptying only Trash/files leaves the .trashinfo metadata behind, and
+        // file managers then show ghost entries. The rule must clear the Trash
+        // folder itself, whose Clear pass removes files/ and info/ in one go.
+        let rules = catalog();
+        let trash = rules
+            .iter()
+            .find(|r| literal_path(r) == Some("~/.local/share/Trash"))
+            .expect("the Linux catalog should clear the XDG Trash directory");
+        assert_eq!(trash.label, "Trash");
+        assert_eq!(trash.act, Act::Clear);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_catalog_keeps_its_entries() {
+        // The behavior the Linux port promises not to change: the macOS
+        // catalog stays populated, section by section.
+        let rules = catalog();
+        assert!(!rules.is_empty(), "the macOS catalog must not be empty");
+        for cat in CATS {
+            assert!(
+                rules.iter().any(|r| r.cat == *cat),
+                "macOS catalog is missing the {cat:?} section"
+            );
+        }
+        for expected in ["Xcode · derived data", "Time Machine local snapshots"] {
+            assert!(
+                rules.iter().any(|r| r.label == expected),
+                "macOS entry missing: {expected}"
+            );
+        }
+        let trash = rules
+            .iter()
+            .find(|r| r.label == "Trash" && r.cat == Cat::System)
+            .expect("the macOS catalog should have a Trash entry");
+        assert_eq!(literal_path(trash), Some("~/.Trash"));
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]
