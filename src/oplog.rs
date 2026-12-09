@@ -53,10 +53,10 @@ pub fn record(mode: Mode, out: &Outcome) {
         return;
     }
     let p = path();
-    if let Some(dir) = p.parent() {
-        if fs::create_dir_all(dir).is_err() {
-            return;
-        }
+    if let Some(dir) = p.parent()
+        && fs::create_dir_all(dir).is_err()
+    {
+        return;
     }
     let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&p) else {
         return;

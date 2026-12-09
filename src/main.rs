@@ -332,12 +332,11 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mode: Mode) -> anyhow::Result<()
             Duration::from_millis(250)
         };
 
-        if event::poll(timeout)? {
-            if let Event::Key(k) = event::read()? {
-                if k.kind == KeyEventKind::Press {
-                    handle_key(&mut app, k);
-                }
-            }
+        if event::poll(timeout)?
+            && let Event::Key(k) = event::read()?
+            && k.kind == KeyEventKind::Press
+        {
+            handle_key(&mut app, k);
         }
 
         if last.elapsed() >= Duration::from_millis(80) {

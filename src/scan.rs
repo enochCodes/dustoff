@@ -70,11 +70,11 @@ fn measure(path: &Path, cancel: &AtomicBool) -> (u64, u64) {
             break;
         }
         let Ok(e) = e else { continue };
-        if let Ok(m) = e.metadata() {
-            if m.is_file() || m.file_type().is_symlink() {
-                bytes += m.len();
-                files += 1;
-            }
+        if let Ok(m) = e.metadata()
+            && (m.is_file() || m.file_type().is_symlink())
+        {
+            bytes += m.len();
+            files += 1;
         }
     }
     (bytes, files)
