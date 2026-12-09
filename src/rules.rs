@@ -279,6 +279,10 @@ pub fn catalog() -> Vec<Rule> {
     use Finder::*;
     use Risk::*;
 
+    // Grown in place by the platform sections below. On targets that are
+    // neither macOS nor Linux nothing extends it, and the compiler then flags
+    // the mut as unused — silence it rather than reshaping the catalog.
+    #[allow(unused_mut)]
     let mut rules = vec![
         // ───────────────────────────── AI agents & copilots ─────────────────
         r(
@@ -1784,33 +1788,44 @@ fn linux_rules() -> Vec<Rule> {
     use Risk::*;
 
     // Pick the package manager the host actually has, so the command we offer
-    // is never a command for some other distribution.
-    let (pkg_hint, pkg_detail) = if std::path::Path::new("/etc/apt").is_dir() {
-        (
+    // is never a command for some other distribution. Nothing recognized here
+    // (NixOS, Gentoo, something exotic) means no advisory at all: a wrong
+    // guess is worse than silence.
+    let pkg: Option<(&str, &str)> = if std::path::Path::new("/etc/apt").is_dir() {
+        Some((
             "sudo apt-get clean",
             "Downloaded .deb packages in /var/cache/apt. Re-downloadable, never \
              needed for an installed program.",
-        )
+        ))
     } else if std::path::Path::new("/etc/dnf").is_dir() {
-        (
+        Some((
             "sudo dnf clean all",
             "Downloaded RPM packages and cached metadata. Re-downloadable, never \
              needed for an installed program.",
-        )
+        ))
     } else if std::path::Path::new("/etc/pacman.conf").is_file() {
-        (
+        Some((
             "sudo pacman -Sc",
             "Cached packages in /var/cache/pacman/pkg. Keep them if you may need \
              to downgrade; they are re-downloadable otherwise.",
-        )
+        ))
+    } else if std::path::Path::new("/etc/zypp").is_dir() {
+        Some((
+            "sudo zypper clean",
+            "Cached RPM packages and repository metadata in /var/cache/zypp. \
+             Re-downloadable.",
+        ))
+    } else if std::path::Path::new("/etc/apk").is_dir() {
+        Some((
+            "sudo apk cache clean",
+            "Cached .apk packages, kept only when the local cache is enabled \
+             (diskless/LBU setups).",
+        ))
     } else {
-        (
-            "sudo apt-get clean",
-            "Downloaded packages kept by the distribution's package manager.",
-        )
+        None
     };
 
-    vec![
+    let mut out = vec![
         // ───────────────────────────── AI agents & copilots ─────────────────
         r(
             Agents,
@@ -1933,7 +1948,10 @@ fn linux_rules() -> Vec<Rule> {
             "Yarn cache",
             Safe,
             Dir,
-            At("~/.cache/Yarn"),
+            // Lowercase: Linux caches live under the XDG name, and Linux
+            // filesystems are case-sensitive. The macOS entry above keeps the
+            // `~/Library/Caches/Yarn` casing that Yarn uses there.
+            At("~/.cache/yarn"),
             "Downloaded package tarballs.",
         ),
         r(
@@ -2116,8 +2134,14 @@ fn linux_rules() -> Vec<Rule> {
             "Trash",
             Rebuildable,
             Clear,
-            At("~/.local/share/Trash/files"),
-            "Already-deleted files, still occupying space.",
+            // The Trash folder itself, not just files/: each deleted file has a
+            // matching .trashinfo in info/, and clearing files/ alone leaves
+            // those behind — file managers then show ghost entries that cannot
+            // be restored. Clearing the parent removes both in one pass.
+            At("~/.local/share/Trash"),
+            "Already-deleted files, still occupying space. Clears files/ and the \
+             .trashinfo metadata in info/ together, so nothing points at files \
+             that are gone.",
         ),
         r(
             System,
@@ -2195,25 +2219,67 @@ fn linux_rules() -> Vec<Rule> {
             "The persistent journal is capped only if you cap it. Check the size \
              first with: journalctl --disk-usage",
         ),
-        advise("Distribution package cache", pkg_hint, pkg_detail),
-        advise(
-            "Unused Flatpak runtimes",
-            "flatpak uninstall --unused",
-            "Runtimes left behind after apps were removed or updated.",
-        ),
-        advise(
-            "Systemd core dumps",
-            "sudo rm -f /var/lib/systemd/coredump/*",
-            "Crash dumps from crashed processes. Review them first with: \
-             sudo coredumpctl --no-pager list",
-        ),
-    ]
+    ];
+
+    // Only offered when a package manager whose command we know is actually
+    // present — never a guess for a distribution this is not.
+    if let Some((pkg_hint, pkg_detail)) = pkg {
+        out.push(advise("Distribution package cache", pkg_hint, pkg_detail));
+    }
+
+    out.push(advise(
+        "Unused Flatpak runtimes",
+        "flatpak uninstall --unused",
+        "Runtimes left behind after apps were removed or updated.",
+    ));
+    // Not a `sudo rm` glob into a root-owned directory: tmpfiles applies the
+    // age policy systemd itself ships (see the 2w entry for this directory in
+    // /usr/lib/tmpfiles.d/systemd.conf), and coredumpctl shows what is there
+    // before anything goes.
+    out.push(advise(
+        "Systemd core dumps",
+        "sudo systemd-tmpfiles --clean",
+        "Crash dumps from crashed processes. Review them first with: \
+         sudo coredumpctl --no-pager list. This cleans on systemd's own age \
+         policy (two weeks) rather than deleting everything in one glob.",
+    ));
+
+    out
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The literal `At` path of a rule, for pinning exactly where one points.
+    fn literal_path(rule: &Rule) -> Option<&'static str> {
+        match &rule.find {
+            Finder::At(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn catalog_is_never_empty() {
+        assert!(!catalog().is_empty(), "the catalog must never be empty");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_catalog_is_populated_and_covers_every_section() {
+        let rules = catalog();
+        assert!(!rules.is_empty(), "the Linux catalog must not be empty");
+        // Every section the Linux build promises content for, from AI agents
+        // down to Needs Terminal, must have at least one entry.
+        for cat in CATS {
+            assert!(
+                rules.iter().any(|r| r.cat == *cat),
+                "Linux catalog is missing the {cat:?} section"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn macos_only_advisories_are_not_in_the_linux_catalog() {
         let labels: Vec<&str> = catalog()
@@ -2227,5 +2293,66 @@ mod tests {
                 "macOS-only advisory leaked into the Linux catalog: {mac_only}"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_yarn_cache_uses_the_lowercase_xdg_path() {
+        // Yarn classic on Linux caches under the lowercase XDG name. Linux
+        // filesystems are case-sensitive, so the macOS casing
+        // (`~/.cache/Yarn`) never matched anything.
+        let rules = catalog();
+        let yarn = rules
+            .iter()
+            .find(|r| r.label == "Yarn cache")
+            .expect("the Linux catalog should have a Yarn entry");
+        assert_eq!(literal_path(yarn), Some("~/.cache/yarn"));
+        assert!(
+            !rules
+                .iter()
+                .any(|r| literal_path(r) == Some("~/.cache/Yarn")),
+            "the macOS-cased Yarn path must not appear in the Linux catalog"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_trash_rule_clears_files_and_info_together() {
+        // Emptying only Trash/files leaves the .trashinfo metadata behind, and
+        // file managers then show ghost entries. The rule must clear the Trash
+        // folder itself, whose Clear pass removes files/ and info/ in one go.
+        let rules = catalog();
+        let trash = rules
+            .iter()
+            .find(|r| literal_path(r) == Some("~/.local/share/Trash"))
+            .expect("the Linux catalog should clear the XDG Trash directory");
+        assert_eq!(trash.label, "Trash");
+        assert_eq!(trash.act, Act::Clear);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_catalog_keeps_its_entries() {
+        // The behavior the Linux port promises not to change: the macOS
+        // catalog stays populated, section by section.
+        let rules = catalog();
+        assert!(!rules.is_empty(), "the macOS catalog must not be empty");
+        for cat in CATS {
+            assert!(
+                rules.iter().any(|r| r.cat == *cat),
+                "macOS catalog is missing the {cat:?} section"
+            );
+        }
+        for expected in ["Xcode · derived data", "Time Machine local snapshots"] {
+            assert!(
+                rules.iter().any(|r| r.label == expected),
+                "macOS entry missing: {expected}"
+            );
+        }
+        let trash = rules
+            .iter()
+            .find(|r| r.label == "Trash" && r.cat == Cat::System)
+            .expect("the macOS catalog should have a Trash entry");
+        assert_eq!(literal_path(trash), Some("~/.Trash"));
     }
 }
