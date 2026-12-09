@@ -70,11 +70,11 @@ fn measure(path: &Path, cancel: &AtomicBool) -> (u64, u64) {
             break;
         }
         let Ok(e) = e else { continue };
-        if let Ok(m) = e.metadata() {
-            if m.is_file() || m.file_type().is_symlink() {
-                bytes += m.len();
-                files += 1;
-            }
+        if let Ok(m) = e.metadata()
+            && (m.is_file() || m.file_type().is_symlink())
+        {
+            bytes += m.len();
+            files += 1;
         }
     }
     (bytes, files)
@@ -334,11 +334,27 @@ pub fn run(rules: Vec<Rule>, tx: Sender<Msg>, cancel: Arc<AtomicBool>) {
     let _ = tx.send(Msg::Done);
 }
 
+/// One successful removal.
+#[derive(Debug, Clone)]
+pub struct Removed {
+    pub label: &'static str,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+impl Removed {
+    fn new(label: &'static str, path: PathBuf, bytes: u64) -> Self {
+        Self { label, path, bytes }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Outcome {
     pub freed: u64,
     pub removed: usize,
     pub failed: Vec<(PathBuf, String)>,
+    /// Everything actually removed, for the operations log. Empty on a dry run.
+    pub done: Vec<Removed>,
 }
 
 /// Clear the read-only bits Go's module cache sets, so removal can proceed.
@@ -397,6 +413,11 @@ pub fn purge(items: &[Item], mode: Mode) -> Outcome {
             match crate::docker::run(it.argv, 180) {
                 Ok(()) => {
                     out.freed += it.bytes;
+                    out.done.push(Removed::new(
+                        it.label,
+                        PathBuf::from(it.argv.join(" ")),
+                        it.bytes,
+                    ));
                     out.removed += 1;
                 }
                 Err(e) => out.failed.push((PathBuf::from(it.argv.join(" ")), e)),
@@ -442,6 +463,8 @@ pub fn purge(items: &[Item], mode: Mode) -> Outcome {
             }
             if cleared > 0 {
                 out.freed += it.bytes;
+                out.done
+                    .push(Removed::new(it.label, it.path.clone(), it.bytes));
                 out.removed += 1;
             }
             continue;
@@ -450,6 +473,8 @@ pub fn purge(items: &[Item], mode: Mode) -> Outcome {
         match remove_one(&it.path, mode) {
             Ok(()) => {
                 out.freed += it.bytes;
+                out.done
+                    .push(Removed::new(it.label, it.path.clone(), it.bytes));
                 out.removed += 1;
             }
             Err(e) => out.failed.push((it.path.clone(), e)),

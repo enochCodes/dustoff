@@ -3,7 +3,8 @@
 //! Everything destructive in this program routes through [`vet`]. The rule
 //! catalog is data and could be wrong; this is the backstop that assumes it is.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::util::home;
 
@@ -176,7 +177,47 @@ fn vet_inner(path: &Path, min_depth: usize) -> Verdict {
         }
     }
 
+    if let Some(p) = protected_by(path, protected_list()) {
+        return Verdict::Deny(format!(
+            "protected by you ({})",
+            crate::util::tilde(p).trim_end_matches('/')
+        ));
+    }
+
     Verdict::Allow
+}
+
+/// Where the user lists paths dustoff must never touch.
+pub fn protect_file() -> PathBuf {
+    home().join(".config").join("dustoff").join("protect.txt")
+}
+
+/// Parse a protect list: one path per line, `~/` allowed, `#` starts a comment.
+/// Anything that is not absolute once expanded is ignored rather than guessed at.
+pub fn parse_protect(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(crate::util::expand)
+        .filter(|p| p.is_absolute())
+        .collect()
+}
+
+fn protected_list() -> &'static [PathBuf] {
+    static LIST: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        std::fs::read_to_string(protect_file())
+            .map(|t| parse_protect(&t))
+            .unwrap_or_default()
+    })
+}
+
+/// The protected entry that blocks `path`, if any. Blocks in both directions:
+/// a path inside a protected one, and a path that *contains* a protected one,
+/// since deleting a folder would delete what the user asked to keep.
+pub fn protected_by<'a>(path: &Path, list: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    list.iter()
+        .find(|p| path.starts_with(p) || p.starts_with(path))
 }
 
 /// Vet a path for deletion.
@@ -289,5 +330,58 @@ mod windows_tests {
         assert!(vet(&h("AppData/Local/go-build")).is_allow());
         assert!(vet_dir(&h("OneDrive/stuff")).reason().is_some());
         assert!(vet_dir(&h("Videos/clips")).reason().is_some());
+    }
+}
+
+#[cfg(test)]
+mod protect_tests {
+    use super::*;
+
+    fn list() -> Vec<PathBuf> {
+        vec![
+            home()
+                .join(".cache")
+                .join("huggingface")
+                .join("hub")
+                .join("models--org--keep"),
+            home().join(".ollama").join("models"),
+        ]
+    }
+
+    #[test]
+    fn parses_comments_blanks_and_tilde_paths() {
+        let p = parse_protect("# keep these\n\n~/keep-me\n   ~/spaced  \nrelative/ignored\n");
+        assert_eq!(p, vec![home().join("keep-me"), home().join("spaced")]);
+    }
+
+    #[test]
+    fn a_path_inside_a_protected_one_is_blocked() {
+        let l = list();
+        let inside = home()
+            .join(".ollama")
+            .join("models")
+            .join("blobs")
+            .join("sha256-x");
+        assert!(protected_by(&inside, &l).is_some());
+    }
+
+    #[test]
+    fn a_folder_containing_a_protected_path_is_blocked_too() {
+        let l = list();
+        // Clearing the whole hub would delete the model the user asked to keep.
+        let parent = home().join(".cache").join("huggingface").join("hub");
+        assert!(protected_by(&parent, &l).is_some());
+    }
+
+    #[test]
+    fn unrelated_paths_are_not_blocked() {
+        let l = list();
+        let other = home()
+            .join(".cache")
+            .join("huggingface")
+            .join("hub")
+            .join("models--org--other");
+        assert!(protected_by(&other, &l).is_none());
+        assert!(protected_by(&home().join(".cache").join("go-build"), &l).is_none());
     }
 }

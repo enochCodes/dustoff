@@ -529,11 +529,36 @@ pub fn catalog() -> Vec<Rule> {
         ),
         r(
             Agents,
-            "Hugging Face · hub cache",
+            "Hugging Face · models",
             Rebuildable,
-            Clear,
-            At("~/.cache/huggingface"),
-            "Downloaded models and datasets. Re-fetched on demand.",
+            Each,
+            At("~/.cache/huggingface/hub"),
+            "One row per downloaded model, so you can keep the ones you use. Each is \
+             re-fetched on demand — slowly, if it is large.",
+        ),
+        r(
+            Agents,
+            "Hugging Face · datasets",
+            Rebuildable,
+            Each,
+            At("~/.cache/huggingface/datasets"),
+            "Cached datasets, one row each. Re-downloaded on the next load.",
+        ),
+        r(
+            Agents,
+            "Claude Code · debug logs",
+            Safe,
+            Dir,
+            At("~/.claude/debug"),
+            "Verbose per-session debug output.",
+        ),
+        r(
+            Dev,
+            "pre-commit · hook environments",
+            Safe,
+            Dir,
+            At("~/.cache/pre-commit"),
+            "Cloned hook repositories and their virtualenvs. Re-created on the next commit.",
         ),
         r(
             Agents,
@@ -2136,14 +2161,21 @@ fn linux_rules() -> Vec<Rule> {
             "Trash",
             Rebuildable,
             Clear,
-            // The Trash folder itself, not just files/: each deleted file has a
-            // matching .trashinfo in info/, and clearing files/ alone leaves
-            // those behind — file managers then show ghost entries that cannot
-            // be restored. Clearing the parent removes both in one pass.
-            At("~/.local/share/Trash"),
-            "Already-deleted files, still occupying space. Clears files/ and the \
-             .trashinfo metadata in info/ together, so nothing points at files \
-             that are gone.",
+            At("~/.local/share/Trash/files"),
+            "Already-deleted files, still occupying space. Select it together with \
+             the .trashinfo records below, or file managers show entries that can \
+             no longer be restored.",
+        ),
+        // Each deleted file has a matching .trashinfo here. Two Clear rows, not
+        // one over the parent: Clear removes every child, and that would delete
+        // the files/ and info/ folders themselves, which the spec expects to exist.
+        r(
+            System,
+            "Trash · restore records",
+            Rebuildable,
+            Clear,
+            At("~/.local/share/Trash/info"),
+            "The .trashinfo entry for each trashed file. Clear alongside Trash.",
         ),
         r(
             System,
@@ -2786,6 +2818,7 @@ mod tests {
     use super::*;
 
     /// The literal `At` path of a rule, for pinning exactly where one points.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn literal_path(rule: &Rule) -> Option<&'static str> {
         match &rule.find {
             Finder::At(p) => Some(p),
@@ -2851,17 +2884,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_trash_rule_clears_files_and_info_together() {
-        // Emptying only Trash/files leaves the .trashinfo metadata behind, and
-        // file managers then show ghost entries. The rule must clear the Trash
-        // folder itself, whose Clear pass removes files/ and info/ in one go.
+    fn linux_trash_rules_clear_files_and_info_but_keep_the_folders() {
+        // Emptying only Trash/files leaves the .trashinfo records behind, and
+        // file managers then show ghost entries. But `Clear` removes every
+        // child of its target, so pointing it at the Trash folder itself would
+        // delete files/ and info/ too. Two rows, one per folder.
         let rules = catalog();
-        let trash = rules
-            .iter()
-            .find(|r| literal_path(r) == Some("~/.local/share/Trash"))
-            .expect("the Linux catalog should clear the XDG Trash directory");
-        assert_eq!(trash.label, "Trash");
-        assert_eq!(trash.act, Act::Clear);
+        for sub in ["files", "info"] {
+            let want = format!("~/.local/share/Trash/{sub}");
+            let rule = rules
+                .iter()
+                .find(|r| literal_path(r) == Some(want.as_str()))
+                .unwrap_or_else(|| panic!("missing Trash rule for {want}"));
+            assert_eq!(rule.act, Act::Clear, "{want} must keep the folder itself");
+        }
+        assert!(
+            !rules
+                .iter()
+                .any(|r| literal_path(r) == Some("~/.local/share/Trash")),
+            "a Clear on the Trash folder itself would delete files/ and info/"
+        );
     }
 
     #[cfg(target_os = "macos")]

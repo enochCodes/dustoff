@@ -51,7 +51,7 @@ up — and the AI-agent and container categories are not covered by any of them.
 
 ## Install
 
-Needs Rust 1.85 or newer. If you don't have it:
+Needs Rust 1.88 or newer. If you don't have it:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -81,6 +81,8 @@ Copy-Item target\release\dustoff.exe $env:USERPROFILE\.cargo\bin\
 dustoff                          # interactive. Dry run until you press t.
 dustoff --scan                   # ranked report, no interface, no deletion
 dustoff --scan --verbose         # ...with every individual path
+dustoff --scan --json            # one JSON document, for AI agents and scripts
+dustoff --history                # what was removed, and when
 dustoff --clean                  # show the recommended set; still a dry run
 dustoff --clean --trash          # move the recommended set to the Trash (asks first)
 dustoff --clean --permanent -y   # no prompt. For a cron job you trust.
@@ -88,6 +90,35 @@ dustoff --clean --permanent -y   # no prompt. For a cron job you trust.
 
 `--clean` only ever selects `safe` and `rebuild` items. A scripted run can never
 touch anything marked `careful`, by construction.
+
+### Using dustoff from an AI agent
+
+dustoff is built to be driven by agents as well as people. `--scan --json`
+prints one document with every finding, its risk level, the action it would
+take, and whether the safety layer blocked it; nothing is deleted. Point your
+agent at [`llms.txt`](llms.txt) for the rules it should follow (preview first,
+prefer `--trash`, never touch `careful` items).
+
+### Protecting paths
+
+List anything dustoff must never touch in `~/.config/dustoff/protect.txt`, one
+path per line (`~/` allowed, `#` for comments):
+
+```
+# keep the model I fine-tune against
+~/.cache/huggingface/hub/models--acme--my-base-model
+```
+
+The safety layer checks it on every path, in both directions: a path inside a
+protected one is refused, and so is a folder that *contains* one, since deleting
+the folder would delete what you asked to keep. A protected row shows up as
+blocked, with the reason.
+
+### Operations log
+
+Every removal is appended to `~/.config/dustoff/operations.log` (tab-separated:
+time, mode, bytes, label, path). Read it with `dustoff --history`. It is best
+effort and never fails a clean; set `DUSTOFF_NO_OPLOG=1` to turn it off.
 
 ### Keys
 
@@ -224,7 +255,7 @@ any `careful` items in the selection.
 cargo test
 ```
 
-26 tests covering the safety rails (traversal, secrets, containment, shallow
+40+ tests covering the safety rails (traversal, secrets, containment, shallow
 paths), the scanner (sizing, age filters, missing paths), deletion semantics
 (dry run touches nothing, clear-contents keeps the folder, read-only Go module
 trees are removable, paths outside `$HOME` are refused even when passed in
@@ -234,6 +265,8 @@ table parsing, malformed output yielding nothing rather than wrong numbers, and
 the guarantee that volume pruning is never auto-selected).
 
 ## Contributing
+
+See the [roadmap](ROADMAP.md) for where the project is going.
 
 The catalog in [`src/rules.rs`](src/rules.rs) is plain data — adding a tool is a
 few lines, and new entries are very welcome. A rule needs a category, an honest
