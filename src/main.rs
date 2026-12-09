@@ -1,4 +1,4 @@
-//! dustoff — a deep storage cleaner for macOS and Linux with a terminal interface.
+//! dustoff — a deep storage cleaner for macOS, Linux and Windows with a terminal interface.
 //!
 //! Default behaviour is deliberately timid: it scans, shows, and selects
 //! nothing. Every destructive path passes through `danger::vet`.

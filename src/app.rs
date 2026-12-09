@@ -398,6 +398,27 @@ fn copy_to_clipboard(text: &str) -> bool {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    // clip.exe reads UTF-16 when the stream starts with a byte-order mark;
+    // without it, non-ASCII paths are mangled by the OEM code page.
+    #[cfg(windows)]
+    {
+        if let Ok(mut child) = Command::new("clip")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut si) = child.stdin.take() {
+                let mut buf = vec![0xFF, 0xFE];
+                for u in text.encode_utf16() {
+                    buf.extend_from_slice(&u.to_le_bytes());
+                }
+                let _ = si.write_all(&buf);
+            }
+            return child.wait().map(|s| s.success()).unwrap_or(false);
+        }
+    }
+
+    #[cfg(not(windows))]
     for prog in ["pbcopy", "wl-copy", "xclip"] {
         let mut cmd = Command::new(prog);
         if prog == "xclip" {

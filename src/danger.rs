@@ -58,6 +58,16 @@ const NEVER: &[&str] = &[
     "/library/photos",
     "/.gnupg",
     "/.local/share/keyrings",
+    // Windows: DPAPI master keys, the credential vault, certificates, and the
+    // per-user registry hive. Paths are lowercased and `\` becomes `/` first.
+    "/appdata/roaming/microsoft/credentials",
+    "/appdata/local/microsoft/credentials",
+    "/appdata/roaming/microsoft/protect",
+    "/appdata/roaming/microsoft/crypto",
+    "/appdata/roaming/microsoft/systemcertificates",
+    "/appdata/roaming/gnupg",
+    "/appdata/roaming/github cli",
+    "/ntuser.dat",
     "id_rsa",
     "id_ed25519",
     ".pem",
@@ -78,6 +88,10 @@ const USER_DATA_ROOTS: &[&str] = &[
     "Public",
     "Applications",
     "Library/Keychains",
+    "Videos",
+    "OneDrive",
+    "Saved Games",
+    "Contacts",
 ];
 
 /// Check one path against every rail. Returns the reason on refusal so the UI
@@ -102,14 +116,16 @@ fn vet_inner(path: &Path, min_depth: usize) -> Verdict {
     }
 
     let home = home();
-    if home.as_os_str().is_empty() || home == Path::new("/") {
+    // A path with no parent is a filesystem root: `/`, or `C:\` on Windows.
+    if home.as_os_str().is_empty() || home.parent().is_none() {
         return deny("home directory could not be determined");
     }
 
     // Never the roots themselves.
-    if path == home || path == Path::new("/") {
+    if path == home || path.parent().is_none() {
         return deny("refusing to target a root directory");
     }
+    #[cfg(unix)]
     for top in [
         "/System",
         "/usr",
@@ -124,11 +140,18 @@ fn vet_inner(path: &Path, min_depth: usize) -> Verdict {
         }
     }
 
-    // Containment: only inside $HOME or a mounted volume.
+    // Containment: only inside $HOME or, on macOS, a mounted volume. Windows
+    // has no equivalent: other drives are never scanned.
     let in_home = path.starts_with(&home);
+    #[cfg(unix)]
     let in_volumes = path.starts_with("/Volumes") && path.components().count() > 3;
+    #[cfg(not(unix))]
+    let in_volumes = false;
     if !in_home && !in_volumes {
+        #[cfg(unix)]
         return deny("outside $HOME and /Volumes");
+        #[cfg(not(unix))]
+        return deny("outside the user profile");
     }
 
     // Depth guard: `~/Library` or `~/.cargo` alone is too coarse to delete.
@@ -142,7 +165,8 @@ fn vet_inner(path: &Path, min_depth: usize) -> Verdict {
         }
     }
 
-    let lower = path.to_string_lossy().to_lowercase();
+    // Normalise separators so one set of fragments covers every platform.
+    let lower = path.to_string_lossy().to_lowercase().replace('\\', "/");
     for frag in NEVER {
         if lower.contains(frag) {
             return deny(&format!(
@@ -232,5 +256,38 @@ mod tests {
         assert!(vet_dir(&h("Library/Caches/go-build")).is_allow());
         // but a typed search may still look inside Downloads
         assert!(vet_search_root(&h("Downloads")).is_allow());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn h(sub: &str) -> PathBuf {
+        home().join(sub.replace('/', "\\"))
+    }
+
+    #[test]
+    fn refuses_drive_roots_and_other_drives() {
+        assert!(!vet(Path::new(r"C:\")).is_allow());
+        assert!(!vet(Path::new(r"C:\Windows\Temp\x")).is_allow());
+        assert!(!vet(Path::new(r"D:\data\cache")).is_allow());
+    }
+
+    #[test]
+    fn refuses_windows_secrets() {
+        assert!(!vet(&h("AppData/Roaming/Microsoft/Credentials/abc")).is_allow());
+        assert!(!vet(&h("AppData/Roaming/Microsoft/Protect/S-1-5/key")).is_allow());
+        assert!(!vet(&h("AppData/Roaming/GitHub CLI/hosts.yml")).is_allow());
+        assert!(!vet(&h(".ssh/id_ed25519")).is_allow());
+    }
+
+    #[test]
+    fn refuses_shallow_appdata_and_allows_caches() {
+        assert!(!vet(&h("AppData")).is_allow());
+        assert!(vet(&h("AppData/Local/go-build")).is_allow());
+        assert!(vet_dir(&h("OneDrive/stuff")).reason().is_some());
+        assert!(vet_dir(&h("Videos/clips")).reason().is_some());
     }
 }

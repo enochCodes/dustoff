@@ -1,6 +1,6 @@
 # dustoff
 
-**Deep storage cleaner for macOS and Linux with a terminal UI.**
+**Deep storage cleaner for macOS, Linux and Windows with a terminal UI.**
 
 Most disk cleaners for developers stop at `node_modules` and `target`. Those are
 rarely where the space went. On a working Mac the real weight sits in places you
@@ -64,6 +64,15 @@ git clone https://github.com/enochCodes/dustoff.git
 cd dustoff
 cargo build --release
 cp target/release/dustoff /usr/local/bin/
+```
+
+On Windows (PowerShell), with the [MSVC build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and Rust installed:
+
+```powershell
+git clone https://github.com/enochCodes/dustoff.git
+cd dustoff
+cargo build --release
+Copy-Item target\release\dustoff.exe $env:USERPROFILE\.cargo\bin\
 ```
 
 ## Use
@@ -185,7 +194,7 @@ touched, and every destructive path in the program goes through it. The rule
 catalog is treated as data that might be wrong.
 
 - Paths must be absolute, must contain no `..`, and must live under `$HOME` or
-  `/Volumes`.
+  `/Volumes` (macOS). On Windows, only the user profile — other drives are never touched.
 - A whole-directory delete must be at least two levels below `$HOME`, so a
   malformed rule cannot resolve to `~/Library` or `~/.cargo`.
 - Whole-directory deletes additionally refuse anything inside `Documents`,
@@ -193,7 +202,8 @@ catalog is treated as data that might be wrong.
   finders may still look inside those for an exact filename — that is how
   `.DS_Store` gets cleaned without putting documents at risk.
 - A hard deny-list covers `.ssh`, `.gnupg`, `.aws`, `.kube`, keychains, any path
-  containing `credentials`, `.npmrc`, `.git-credentials`, iCloud Drive, private
+  containing `credentials`, `.npmrc`, `.git-credentials`, iCloud Drive, the
+  Windows credential vault, DPAPI keys and certificate stores, private
   keys and certificates. Claude Code's `.credentials.json` and `~/.mcp-auth` are
   explicitly out of reach.
 - Symlinks are never followed, when sizing or when deleting.
@@ -237,6 +247,15 @@ is probably too broad.
 
 macOS reports purgeable space lazily. After a large clean, About This Mac can
 lag the real number by several minutes; `df -h /` is immediate.
+
+Windows support covers the per-user catalog under `AppData\Local` and
+`AppData\Roaming`: package-manager and toolchain caches, Chromium, Edge, Brave
+and Firefox caches, Electron apps, shader and crash caches, Docker Desktop's
+WSL2 disk (reported, never deleted), and installers in Downloads. System-wide
+space — the component store, `Windows.old`, hibernation file, Recycle Bin — is
+listed under Needs Terminal with the command to run, because it needs
+elevation. In Trash mode, deletions go to the Recycle Bin. Files a running
+program holds open are skipped and reported as failures rather than retried.
 
 Linux is supported: the XDG cache and config paths are in the catalog, the
 macOS-only advisories are compiled out, and the safety layer is
