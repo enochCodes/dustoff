@@ -341,6 +341,7 @@ impl App {
     pub fn execute(&mut self) {
         self.screen = Screen::Working;
         let out = scan::purge(&self.items, self.mode);
+        crate::oplog::record(self.mode, &out);
 
         if self.mode != Mode::Dry {
             // Drop what actually went, keep what failed so the report is honest.

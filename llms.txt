@@ -1,0 +1,87 @@
+# dustoff
+
+> Deep storage cleaner with a terminal UI for macOS, Linux and Windows. Finds
+> reclaimable caches from AI coding agents, build tools, browsers, containers
+> and system junk. Dry run by default.
+
+This file is for AI agents that install or run dustoff on a user's behalf.
+
+## Install
+
+Prebuilt binaries are attached to each release (with `.sha256` files):
+https://github.com/enochCodes/dustoff/releases
+
+Or build from source (Rust 1.85+):
+
+    cargo install --git https://github.com/enochCodes/dustoff
+
+## Rules for agents
+
+1. **Always preview first.** Run `dustoff --scan --json` and show the user what
+   was found. Do not delete anything the user has not seen.
+2. **Never pass `--permanent` unless the user asks for it in words.** Prefer
+   `--trash`, which is recoverable.
+3. **Never use `--yes` on the user's behalf** unless they asked for an
+   unattended run. It skips the confirmation prompt.
+4. **Do not touch `careful` items.** Transcripts, local models and workspace
+   history are not caches. `--clean` already skips them; do not work around it.
+5. **Respect `blocked`.** An item with a non-null `blocked` reason was refused by
+   the safety layer. Do not try to delete it by another route.
+6. **Do not edit the protect list** (`~/.config/dustoff/protect.txt`) to make an
+   item deletable. It only ever adds protection; ask the user.
+7. Run without `sudo`. Items that need elevation are listed as advice with the
+   command to run; show them to the user instead of running them.
+
+## Commands
+
+    dustoff --scan --json      one JSON document, nothing deleted
+    dustoff --scan             ranked human-readable report
+    dustoff --scan --verbose   with every path
+    dustoff --clean            show the recommended (safe + rebuildable) set; dry run
+    dustoff --clean --trash    move the recommended set to the Trash/Recycle Bin
+    dustoff --history          recent removals from the operations log
+
+## JSON output
+
+`dustoff --scan --json` prints:
+
+    {
+      "version": "0.3.0",
+      "platform": "linux|macos|windows",
+      "disk": {"total": 0, "used": 0, "free": 0},
+      "total_bytes": 0,
+      "recommended_bytes": 0,
+      "items": [
+        {
+          "category": "Build & package caches",
+          "label": "Go build cache",
+          "risk": "safe|rebuild|careful",
+          "action": "remove_dir|clear_contents|remove_each|remove_item|run_command|advice",
+          "path": "/home/u/.cache/go-build",
+          "bytes": 123,
+          "files": 4,
+          "recommended": true,
+          "blocked": null,
+          "command": null
+        }
+      ]
+    }
+
+- `recommended` is true for the items `--clean` would remove.
+- `command` is an argv array for `run_command` (container prunes) and a string
+  to show the user for `advice`; otherwise null.
+- `path` is null for commands and advice.
+- Sizes are bytes. `blocked` is a reason string when the safety layer refuses
+  the item.
+
+## Files
+
+- `~/.config/dustoff/protect.txt`: paths dustoff must never touch (one per
+  line, `~/` allowed, `#` comments)
+- `~/.config/dustoff/operations.log`: tab-separated record of every removal;
+  disable with `DUSTOFF_NO_OPLOG=1`
+
+## More
+
+- README: https://github.com/enochCodes/dustoff#readme
+- Roadmap: https://github.com/enochCodes/dustoff/blob/main/ROADMAP.md

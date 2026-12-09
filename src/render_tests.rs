@@ -162,6 +162,7 @@ fn renders_every_overlay() {
             freed: 10_700_000_000,
             removed: 2,
             failed: vec![(PathBuf::from("/home/u/x"), "permission denied".into())],
+            done: vec![],
         });
         let out = render(&mut app, 104, 30);
         assert!(!out.trim().is_empty());

@@ -6,8 +6,10 @@
 mod app;
 mod danger;
 mod docker;
+mod oplog;
 #[cfg(test)]
 mod render_tests;
+mod report;
 mod rules;
 mod scan;
 mod theme;
@@ -55,6 +57,15 @@ struct Cli {
     /// With --clean, skip the confirmation prompt. For cron and scripts.
     #[arg(long, short = 'y')]
     yes: bool,
+
+    /// With --scan, print one JSON document instead of the report. For AI agents
+    /// and scripts; schema is documented in the README.
+    #[arg(long, requires = "scan")]
+    json: bool,
+
+    /// Show the most recent removals recorded in the operations log and exit.
+    #[arg(long, conflicts_with_all = ["scan", "clean", "trash", "permanent"])]
+    history: bool,
 
     /// With --scan, also list every individual path rather than category totals.
     #[arg(long)]
@@ -110,8 +121,11 @@ fn main() -> anyhow::Result<()> {
         Mode::Dry
     };
 
+    if cli.history {
+        return history();
+    }
     if cli.scan {
-        return headless(cli.verbose);
+        return headless(cli.verbose, cli.json);
     }
     if cli.clean {
         return clean_headless(mode, cli.yes);
@@ -203,6 +217,7 @@ fn clean_headless(mode: Mode, yes: bool) -> anyhow::Result<()> {
     }
 
     let out = scan::purge(&items, mode);
+    oplog::record(mode, &out);
     println!();
     println!(
         "  Reclaimed {} from {} items.",
@@ -221,8 +236,20 @@ fn clean_headless(mode: Mode, yes: bool) -> anyhow::Result<()> {
 }
 
 /// Non-interactive report. Useful over ssh, in a cron job, or piped to a file.
-fn headless(verbose: bool) -> anyhow::Result<()> {
+fn headless(verbose: bool, json: bool) -> anyhow::Result<()> {
     let items = collect();
+    if json {
+        print!(
+            "{}",
+            report::scan(
+                &items,
+                util::disk_usage(),
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS
+            )
+        );
+        return Ok(());
+    }
 
     let disk = util::disk_usage();
     println!();
@@ -424,4 +451,34 @@ fn handle_key(app: &mut App, k: KeyEvent) {
             _ => {}
         },
     }
+}
+
+/// Print the tail of the operations log.
+fn history() -> anyhow::Result<()> {
+    let lines = oplog::tail(30);
+    println!();
+    if lines.is_empty() {
+        println!("  Nothing recorded yet ({}).", util::tilde(&oplog::path()));
+        println!();
+        return Ok(());
+    }
+    println!(
+        "  Last {} removals, oldest first  ({})",
+        lines.len(),
+        util::tilde(&oplog::path())
+    );
+    println!();
+    for l in lines {
+        let f: Vec<&str> = l.splitn(5, '\t').collect();
+        if let [secs, mode, size, label, path] = f[..] {
+            let size = size
+                .parse::<u64>()
+                .map(bytes)
+                .unwrap_or_else(|_| size.into());
+            println!("  {secs}  {mode:<9} {size:>9}  {label}");
+            println!("      {path}");
+        }
+    }
+    println!();
+    Ok(())
 }
